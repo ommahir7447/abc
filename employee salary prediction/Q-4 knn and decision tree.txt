@@ -1,0 +1,124 @@
+# SET 2 - Question 4
+# Dataset: Employee Salary Prediction
+# Task: k-NN & Decision Tree
+# Hint: Classification problem (predict experience_level or salary category)
+
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.tree import DecisionTreeClassifier, export_text
+from sklearn.metrics import (accuracy_score, classification_report,
+                             confusion_matrix, ConfusionMatrixDisplay)
+import matplotlib.pyplot as plt
+
+# Load dataset
+df = pd.read_csv('Employee_Salary.csv')
+# Drop unnamed index if present
+df = df.loc[:, ~df.columns.str.contains('^Unnamed')]
+
+print("=" * 60)
+print("EMPLOYEE SALARY - kNN & DECISION TREE CLASSIFICATION")
+print("=" * 60)
+print(f"\nShape: {df.shape}")
+print(df.head())
+print("\nColumns:", list(df.columns))
+
+# ---- Preprocessing ----
+le = LabelEncoder()
+df_enc = df.copy()
+label_encoders = {}
+for col in df_enc.select_dtypes(include='object').columns:
+    le_col = LabelEncoder()
+    df_enc[col] = le_col.fit_transform(df_enc[col].astype(str))
+    label_encoders[col] = le_col
+
+df_enc.fillna(df_enc.median(numeric_only=True), inplace=True)
+
+# Target: experience_level (classification)
+target = 'experience_level'
+X = df_enc.drop(columns=[target, 'salary', 'salary_currency', 'salary_in_usd'],
+                errors='ignore')
+y = df_enc[target]
+
+print(f"\nTarget: {target}")
+print(f"Classes: {df[target].unique()}")
+print(f"Features used: {list(X.columns)}")
+
+# Scale for kNN
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+# Train-Test Split
+X_train, X_test, y_train, y_test = train_test_split(
+    X_scaled, y, test_size=0.2, random_state=42, stratify=y)
+
+print(f"\nTrain: {X_train.shape[0]}, Test: {X_test.shape[0]}")
+
+# ---- k-NN Classifier ----
+print("\n--- k-Nearest Neighbors ---")
+knn = KNeighborsClassifier(n_neighbors=5)
+knn.fit(X_train, y_train)
+y_pred_knn = knn.predict(X_test)
+acc_knn = accuracy_score(y_test, y_pred_knn)
+print(f"  Accuracy (k=5): {acc_knn:.4f}")
+print("\n  Classification Report:")
+print(classification_report(y_test, y_pred_knn))
+
+# Find best k
+k_scores = []
+for k in range(1, 21):
+    knn_k = KNeighborsClassifier(n_neighbors=k)
+    knn_k.fit(X_train, y_train)
+    k_scores.append(accuracy_score(y_test, knn_k.predict(X_test)))
+best_k = k_scores.index(max(k_scores)) + 1
+print(f"  Best k: {best_k}, Best Accuracy: {max(k_scores):.4f}")
+
+# ---- Decision Tree Classifier ----
+print("\n--- Decision Tree ---")
+dt = DecisionTreeClassifier(max_depth=5, random_state=42)
+dt.fit(X_train, y_train)
+y_pred_dt = dt.predict(X_test)
+acc_dt = accuracy_score(y_test, y_pred_dt)
+print(f"  Accuracy: {acc_dt:.4f}")
+print("\n  Classification Report:")
+print(classification_report(y_test, y_pred_dt))
+print("\n  Feature Importances:")
+fi = pd.Series(dt.feature_importances_, index=X.columns).sort_values(ascending=False)
+print(fi.head(10))
+
+# ---- Visualizations ----
+fig, axes = plt.subplots(2, 2, figsize=(14, 12))
+fig.suptitle('Employee Salary - kNN & Decision Tree', fontsize=14)
+
+# k vs Accuracy
+axes[0, 0].plot(range(1, 21), k_scores, marker='o', color='steelblue')
+axes[0, 0].axvline(best_k, color='red', linestyle='--', label=f'Best k={best_k}')
+axes[0, 0].set_title('kNN: k vs Accuracy')
+axes[0, 0].set_xlabel('k')
+axes[0, 0].set_ylabel('Accuracy')
+axes[0, 0].legend()
+
+# kNN Confusion Matrix
+cm_knn = confusion_matrix(y_test, y_pred_knn)
+ConfusionMatrixDisplay(cm_knn).plot(ax=axes[0, 1], colorbar=False)
+axes[0, 1].set_title('kNN Confusion Matrix')
+
+# DT Confusion Matrix
+cm_dt = confusion_matrix(y_test, y_pred_dt)
+ConfusionMatrixDisplay(cm_dt).plot(ax=axes[1, 0], colorbar=False)
+axes[1, 0].set_title('Decision Tree Confusion Matrix')
+
+# Feature Importance
+fi.head(8).plot(kind='barh', ax=axes[1, 1], color='teal')
+axes[1, 1].set_title('Decision Tree - Feature Importances')
+
+plt.tight_layout()
+plt.savefig('Q4_EmployeeSalary_kNN_DT.png', dpi=100)
+plt.show()
+
+print("\n--- Accuracy Comparison ---")
+print(f"  kNN (k={best_k}): {max(k_scores):.4f}")
+print(f"  Decision Tree   : {acc_dt:.4f}")
+print("\nPlot saved as Q4_EmployeeSalary_kNN_DT.png")

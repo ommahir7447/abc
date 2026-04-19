@@ -1,0 +1,199 @@
+# EXP 5 - CO3 | Dataset: Employee Salary Prediction
+# Task: k-Means Clustering (Unsupervised)
+# Kaggle dataset: "Employee Salary Dataset" / "DS Salaries" (ds_salaries.csv)
+# OR any HR salary/employee dataset
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA
+from sklearn.metrics import silhouette_score, davies_bouldin_score
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('Employee_Salary.csv')
+    print("Loaded: Employee_Salary.csv")
+except:
+    try:
+        df = pd.read_csv('employee_salaries.csv')
+        print("Loaded: employee_salaries.csv")
+    except:
+        try:
+            df = pd.read_csv('salary_data.csv')
+            print("Loaded: salary_data.csv")
+        except:
+            print("Place your employee/salary CSV in the same folder.")
+            exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 5: k-MEANS CLUSTERING")
+print("="*55)
+
+print("\n[1] Shape:", df.shape)
+print("\n[2] Head:")
+print(df.head())
+print("\n[3] Info:")
+df.info()
+
+# ─────────────────────────────────────────
+# STEP 2: PREPROCESSING
+# ─────────────────────────────────────────
+# Handle missing values
+for col in df.select_dtypes(include=np.number).columns:
+    df[col].fillna(df[col].median(), inplace=True)
+for col in df.select_dtypes(include='object').columns:
+    df[col].fillna(df[col].mode()[0], inplace=True)
+
+print("\n[4] Missing values after handling:", df.isnull().sum().sum())
+
+# Drop columns with too many unique values (like name, id)
+high_card = [c for c in df.select_dtypes('object').columns if df[c].nunique() > 50]
+if high_card:
+    df.drop(columns=high_card, inplace=True)
+    print(f"    Dropped high-cardinality columns: {high_card}")
+
+# Encode categoricals
+le = LabelEncoder()
+for col in df.select_dtypes(include='object').columns:
+    df[col] = le.fit_transform(df[col])
+
+print(f"[5] Shape for clustering: {df.shape}")
+
+# ─────────────────────────────────────────
+# STEP 3: FEATURE SCALING
+# ─────────────────────────────────────────
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(df)
+print("\n[6] Data scaled using StandardScaler")
+
+# ─────────────────────────────────────────
+# STEP 4: ELBOW METHOD + SILHOUETTE SCORE
+# ─────────────────────────────────────────
+print("\n[7] Running Elbow Method (k=2 to 10)...")
+inertia    = []
+sil_scores = []
+db_scores  = []
+k_range    = range(2, 11)
+
+for k in k_range:
+    kmeans = KMeans(n_clusters=k, init='k-means++', n_init=10, random_state=42)
+    labels = kmeans.fit_predict(X_scaled)
+    inertia.append(kmeans.inertia_)
+    sil_scores.append(silhouette_score(X_scaled, labels))
+    db_scores.append(davies_bouldin_score(X_scaled, labels))
+    print(f"    k={k} | Inertia={kmeans.inertia_:.2f} | Silhouette={sil_scores[-1]:.4f} | DBI={db_scores[-1]:.4f}")
+
+best_k_sil = list(k_range)[np.argmax(sil_scores)]
+best_k_db  = list(k_range)[np.argmin(db_scores)]
+print(f"\n    Best k by Silhouette Score : {best_k_sil} ({max(sil_scores):.4f})")
+print(f"    Best k by Davies-Bouldin   : {best_k_db} ({min(db_scores):.4f})")
+
+# Use silhouette best k
+optimal_k = best_k_sil
+
+# ─────────────────────────────────────────
+# STEP 5: FINAL K-MEANS MODEL
+# ─────────────────────────────────────────
+print(f"\n[8] Training final KMeans with k={optimal_k}...")
+final_kmeans = KMeans(n_clusters=optimal_k, init='k-means++', n_init=10, random_state=42)
+df['Cluster'] = final_kmeans.fit_predict(X_scaled)
+
+print("\n[9] Cluster Distribution:")
+print(df['Cluster'].value_counts().sort_index())
+
+print("\n[10] Cluster Centers (original scale):")
+centers_original = scaler.inverse_transform(final_kmeans.cluster_centers_)
+centers_df = pd.DataFrame(centers_original, columns=df.drop('Cluster', axis=1).columns)
+print(centers_df.round(2))
+
+print("\n[11] Cluster Profiles (mean per cluster):")
+print(df.groupby('Cluster').mean().round(2))
+
+# ─────────────────────────────────────────
+# STEP 6: PCA FOR 2D VISUALIZATION
+# ─────────────────────────────────────────
+pca = PCA(n_components=2, random_state=42)
+X_pca = pca.fit_transform(X_scaled)
+df['PCA1'] = X_pca[:, 0]
+df['PCA2'] = X_pca[:, 1]
+print(f"\n[12] PCA explained variance ratio: {pca.explained_variance_ratio_.round(3)}")
+print(f"     Total variance explained: {sum(pca.explained_variance_ratio_):.3f}")
+
+# ─────────────────────────────────────────
+# STEP 7: VISUALIZATIONS
+# ─────────────────────────────────────────
+colors = ['steelblue', 'tomato', 'forestgreen', 'darkorange', 'purple',
+          'hotpink', 'cyan', 'brown', 'olive']
+
+fig, axes = plt.subplots(2, 3, figsize=(16, 10))
+fig.suptitle('EXP 5: Employee Salary - k-Means Clustering', fontsize=13, fontweight='bold')
+
+# Plot 1: Elbow Curve
+axes[0,0].plot(list(k_range), inertia, marker='o', color='steelblue')
+axes[0,0].set_xlabel('Number of Clusters (k)')
+axes[0,0].set_ylabel('Inertia (WCSS)')
+axes[0,0].set_title('Elbow Method')
+axes[0,0].axvline(optimal_k, color='red', linestyle='--', label=f'Optimal k={optimal_k}')
+axes[0,0].legend()
+
+# Plot 2: Silhouette Scores
+axes[0,1].plot(list(k_range), sil_scores, marker='s', color='tomato')
+axes[0,1].set_xlabel('k')
+axes[0,1].set_ylabel('Silhouette Score')
+axes[0,1].set_title('Silhouette Scores')
+axes[0,1].axvline(best_k_sil, color='red', linestyle='--', label=f'Best k={best_k_sil}')
+axes[0,1].legend()
+
+# Plot 3: PCA Cluster Scatter
+for i in range(optimal_k):
+    mask = df['Cluster'] == i
+    axes[0,2].scatter(df.loc[mask,'PCA1'], df.loc[mask,'PCA2'],
+                      s=15, alpha=0.6, color=colors[i % len(colors)], label=f'Cluster {i}')
+# Plot centroids
+centers_pca = pca.transform(final_kmeans.cluster_centers_)
+axes[0,2].scatter(centers_pca[:,0], centers_pca[:,1], s=150, c='black',
+                  marker='X', zorder=5, label='Centroids')
+axes[0,2].set_title(f'Clusters (PCA, k={optimal_k})')
+axes[0,2].set_xlabel('PCA1')
+axes[0,2].set_ylabel('PCA2')
+axes[0,2].legend(fontsize=7, markerscale=1.5)
+
+# Plot 4: Cluster Distribution Bar
+cluster_counts = df['Cluster'].value_counts().sort_index()
+axes[1,0].bar([f'C{i}' for i in cluster_counts.index],
+              cluster_counts.values,
+              color=colors[:len(cluster_counts)])
+axes[1,0].set_title('Cluster Size Distribution')
+axes[1,0].set_xlabel('Cluster')
+axes[1,0].set_ylabel('Count')
+for i, v in enumerate(cluster_counts.values):
+    axes[1,0].text(i, v + 1, str(v), ha='center')
+
+# Plot 5: Davies-Bouldin Score
+axes[1,1].plot(list(k_range), db_scores, marker='^', color='forestgreen')
+axes[1,1].set_xlabel('k')
+axes[1,1].set_ylabel('Davies-Bouldin Index')
+axes[1,1].set_title('Davies-Bouldin Score (lower=better)')
+axes[1,1].axvline(best_k_db, color='red', linestyle='--', label=f'Best k={best_k_db}')
+axes[1,1].legend()
+
+# Plot 6: Cluster Profile Heatmap
+cluster_profile = df.drop(columns=['PCA1','PCA2']).groupby('Cluster').mean()
+# Normalize for heatmap
+cluster_norm = (cluster_profile - cluster_profile.min()) / (cluster_profile.max() - cluster_profile.min() + 1e-9)
+sns.heatmap(cluster_norm.T, ax=axes[1,2], cmap='YlOrRd', annot=True, fmt='.2f',
+            cbar=True, annot_kws={'size': 7})
+axes[1,2].set_title('Cluster Profile Heatmap (Normalized)')
+
+plt.tight_layout()
+plt.savefig('exp5_kmeans.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 5 complete. Plot saved as exp5_kmeans.png")

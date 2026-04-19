@@ -1,0 +1,190 @@
+# EXP 8 - CO4 | Dataset: Breast Cancer Diagnosis
+# Task: Optimization & Regularization (Compare Optimizers, Avoid Overfitting)
+# Kaggle dataset: "Breast Cancer Wisconsin (Diagnostic)" (data.csv)
+# sklearn also has this dataset built-in as fallback
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split, learning_curve
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.neural_network import MLPClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (accuracy_score, confusion_matrix,
+                              classification_report, roc_auc_score, roc_curve)
+from sklearn.datasets import load_breast_cancer
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('BCancer.csv')
+    print("Loaded: BCancer.csv (Breast Cancer Kaggle)")
+    if 'id' in df.columns:
+        df.drop(columns=['id'], inplace=True)
+    if 'Unnamed: 32' in df.columns:
+        df.drop(columns=['Unnamed: 32'], inplace=True)
+    target_col = 'diagnosis'
+    le = LabelEncoder()
+    df[target_col] = le.fit_transform(df[target_col])  # M=1, B=0
+    X = df.drop(columns=[target_col])
+    y = df[target_col]
+    class_names = le.classes_
+except:
+    print("Using sklearn built-in breast cancer dataset as fallback...")
+    data = load_breast_cancer()
+    X    = pd.DataFrame(data.data, columns=data.feature_names)
+    y    = pd.Series(data.target)
+    class_names = data.target_names
+
+print("\n" + "="*55)
+print("   EXPERIMENT 8: OPTIMIZATION & REGULARIZATION")
+print("="*55)
+
+print(f"\n[1] Shape: X={X.shape}, y={y.shape}")
+print(f"[2] Target Distribution:\n{y.value_counts().rename(index={0:class_names[0], 1:class_names[1]})}")
+
+# ─────────────────────────────────────────
+# STEP 2: PREPROCESSING
+# ─────────────────────────────────────────
+for col in X.columns:
+    X[col].fillna(X[col].median(), inplace=True)
+
+print(f"\n[3] Missing values: {X.isnull().sum().sum()}")
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y)
+
+scaler = StandardScaler()
+X_train_sc = scaler.fit_transform(X_train)
+X_test_sc  = scaler.transform(X_test)
+
+print(f"[4] Train: {X_train.shape} | Test: {X_test.shape}")
+
+# ─────────────────────────────────────────
+# STEP 3: COMPARE OPTIMIZERS (SGD vs Adam vs LBFGS)
+# ─────────────────────────────────────────
+optimizers = {
+    'Adam':  MLPClassifier(hidden_layer_sizes=(64,32), solver='adam',  max_iter=300, random_state=42),
+    'SGD':   MLPClassifier(hidden_layer_sizes=(64,32), solver='sgd',   max_iter=300, random_state=42, learning_rate_init=0.01),
+    'LBFGS': MLPClassifier(hidden_layer_sizes=(64,32), solver='lbfgs', max_iter=300, random_state=42),
+}
+
+print("\n[5] Comparing Optimizers:")
+opt_results = {}
+for name, model in optimizers.items():
+    model.fit(X_train_sc, y_train)
+    pred = model.predict(X_test_sc)
+    prob = model.predict_proba(X_test_sc)[:, 1]
+    acc  = accuracy_score(y_test, pred)
+    auc  = roc_auc_score(y_test, prob)
+    opt_results[name] = {'model': model, 'pred': pred, 'prob': prob, 'acc': acc, 'auc': auc}
+    print(f"    {name:6s} → Accuracy: {acc:.4f} | AUC: {auc:.4f}")
+
+# ─────────────────────────────────────────
+# STEP 4: REGULARIZATION COMPARISON (L2 / alpha)
+# ─────────────────────────────────────────
+alphas = [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+print("\n[6] Regularization: Alpha (L2 penalty) vs Accuracy:")
+alpha_train_accs = []
+alpha_test_accs  = []
+for alpha in alphas:
+    m = MLPClassifier(hidden_layer_sizes=(64,32), solver='adam',
+                      alpha=alpha, max_iter=300, random_state=42)
+    m.fit(X_train_sc, y_train)
+    alpha_train_accs.append(accuracy_score(y_train, m.predict(X_train_sc)))
+    alpha_test_accs.append(accuracy_score(y_test, m.predict(X_test_sc)))
+    print(f"    alpha={alpha:.4f} → Train: {alpha_train_accs[-1]:.4f} | Test: {alpha_test_accs[-1]:.4f}")
+
+# ─────────────────────────────────────────
+# STEP 5: LOGISTIC REGRESSION (Lasso vs Ridge vs ElasticNet)
+# ─────────────────────────────────────────
+print("\n[7] Logistic Regression Regularization:")
+lr_models = {
+    'L1 (Lasso)':    LogisticRegression(penalty='l1', solver='liblinear', C=1.0, random_state=42),
+    'L2 (Ridge)':    LogisticRegression(penalty='l2', solver='lbfgs',     C=1.0, random_state=42),
+    'None (No Reg)': LogisticRegression(penalty=None, solver='lbfgs',     max_iter=500, random_state=42),
+}
+for name, model in lr_models.items():
+    model.fit(X_train_sc, y_train)
+    pred = model.predict(X_test_sc)
+    acc  = accuracy_score(y_test, pred)
+    print(f"    {name:18s} → Accuracy: {acc:.4f}")
+
+# Best model overall
+best_opt_name = max(opt_results, key=lambda k: opt_results[k]['acc'])
+best = opt_results[best_opt_name]
+print(f"\n[8] Best Optimizer: {best_opt_name}")
+print("\n    Classification Report:")
+print(classification_report(y_test, best['pred'], target_names=class_names))
+
+# ─────────────────────────────────────────
+# STEP 6: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(16, 10))
+fig.suptitle('EXP 8: Breast Cancer - Optimization & Regularization', fontsize=13, fontweight='bold')
+
+# Plot 1: Optimizer Accuracy Comparison
+opt_names = list(opt_results.keys())
+opt_accs  = [opt_results[n]['acc'] for n in opt_names]
+opt_aucs  = [opt_results[n]['auc'] for n in opt_names]
+x_ = np.arange(len(opt_names))
+axes[0,0].bar(x_ - 0.2, opt_accs, width=0.35, label='Accuracy', color='steelblue')
+axes[0,0].bar(x_ + 0.2, opt_aucs, width=0.35, label='AUC',      color='tomato')
+axes[0,0].set_xticks(x_)
+axes[0,0].set_xticklabels(opt_names)
+axes[0,0].set_ylim(0, 1.1)
+axes[0,0].set_title('Optimizer Comparison')
+axes[0,0].legend()
+
+# Plot 2: Confusion Matrix (Best)
+cm = confusion_matrix(y_test, best['pred'])
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=axes[0,1],
+            xticklabels=class_names, yticklabels=class_names)
+axes[0,1].set_title(f'Confusion Matrix ({best_opt_name})')
+axes[0,1].set_xlabel('Predicted')
+axes[0,1].set_ylabel('Actual')
+
+# Plot 3: ROC Curves
+for name, res in opt_results.items():
+    fpr, tpr, _ = roc_curve(y_test, res['prob'])
+    axes[0,2].plot(fpr, tpr, label=f"{name} (AUC={res['auc']:.3f})")
+axes[0,2].plot([0,1],[0,1],'k--')
+axes[0,2].set_xlabel('FPR')
+axes[0,2].set_ylabel('TPR')
+axes[0,2].set_title('ROC Curves (Optimizers)')
+axes[0,2].legend(fontsize=8)
+
+# Plot 4: Regularization (alpha) effect
+axes[1,0].semilogx(alphas, alpha_train_accs, marker='o', color='steelblue', label='Train')
+axes[1,0].semilogx(alphas, alpha_test_accs,  marker='s', color='tomato',    label='Test')
+axes[1,0].set_xlabel('Alpha (Regularization Strength)')
+axes[1,0].set_ylabel('Accuracy')
+axes[1,0].set_title('Regularization: Alpha Effect')
+axes[1,0].legend()
+
+# Plot 5: Loss Curve (Adam)
+adam_model = opt_results['Adam']['model']
+if hasattr(adam_model, 'loss_curve_'):
+    axes[1,1].plot(adam_model.loss_curve_, color='steelblue', label='Train Loss')
+    axes[1,1].set_xlabel('Epoch')
+    axes[1,1].set_ylabel('Loss')
+    axes[1,1].set_title('Adam: Training Loss Curve')
+    axes[1,1].legend()
+
+# Plot 6: Feature Importance (top 10) from best model
+first_weights = np.abs(adam_model.coefs_[0]).sum(axis=1)
+fi_df = pd.DataFrame({'Feature': X.columns, 'Importance': first_weights})
+fi_df = fi_df.sort_values('Importance', ascending=True).tail(10)
+fi_df.plot(kind='barh', x='Feature', y='Importance', ax=axes[1,2],
+           color='steelblue', legend=False)
+axes[1,2].set_title('Feature Importances (Input Weights)')
+
+plt.tight_layout()
+plt.savefig('exp8_optimization.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 8 complete. Plot saved as exp8_optimization.png")

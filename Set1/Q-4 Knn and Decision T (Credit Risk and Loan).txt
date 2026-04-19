@@ -1,0 +1,204 @@
+# EXP 4 - CO2 | Dataset: Credit Risk & Loan Default Analysis
+# Task: k-NN & Decision Tree Classification
+# Kaggle dataset: "Credit Risk Dataset" (credit_risk_dataset.csv)
+# OR "Give Me Some Credit" / "Loan Default Prediction" datasets
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.tree import DecisionTreeClassifier, plot_tree
+from sklearn.metrics import (accuracy_score, confusion_matrix,
+                              classification_report, roc_auc_score, roc_curve)
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('credit_risk_dataset.csv')
+    print("Loaded: credit_risk_dataset.csv")
+    target_col = 'loan_status'
+except:
+    try:
+        df = pd.read_csv('loan_data.csv')
+        print("Loaded: loan_data.csv")
+        # Try common target names
+        for t in ['loan_status', 'default', 'Default', 'TARGET', 'target']:
+            if t in df.columns:
+                target_col = t
+                break
+        else:
+            target_col = df.columns[-1]
+    except:
+        print("Place your credit risk / loan dataset CSV in the same folder.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 4: k-NN & DECISION TREE CLASSIFICATION")
+print("="*55)
+
+print("\n[1] Shape:", df.shape)
+print("\n[2] Head:")
+print(df.head())
+print(f"\n[3] Target Column: '{target_col}'")
+print(df[target_col].value_counts())
+
+# ─────────────────────────────────────────
+# STEP 2: PREPROCESSING
+# ─────────────────────────────────────────
+# Fill missing values
+for col in df.select_dtypes(include=np.number).columns:
+    df[col].fillna(df[col].median(), inplace=True)
+for col in df.select_dtypes(include='object').columns:
+    df[col].fillna(df[col].mode()[0], inplace=True)
+
+print("\n[4] Missing values after handling:", df.isnull().sum().sum())
+
+# Encode categorical columns
+le = LabelEncoder()
+for col in df.select_dtypes(include='object').columns:
+    df[col] = le.fit_transform(df[col])
+
+print(f"[5] Shape after encoding: {df.shape}")
+
+# ─────────────────────────────────────────
+# STEP 3: FEATURES & TARGET
+# ─────────────────────────────────────────
+X = df.drop(columns=[target_col])
+y = df[target_col]
+
+# Ensure binary target
+if y.nunique() > 2:
+    print(f"\n    Target has {y.nunique()} classes - using top 2 for binary task")
+    top2 = y.value_counts().index[:2]
+    mask = y.isin(top2)
+    X, y = X[mask], y[mask]
+    le2 = LabelEncoder()
+    y = pd.Series(le2.fit_transform(y))
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y)
+
+# Scale for kNN
+scaler = StandardScaler()
+X_train_sc = scaler.fit_transform(X_train)
+X_test_sc  = scaler.transform(X_test)
+
+print(f"\n[6] Train: {X_train.shape} | Test: {X_test.shape}")
+
+# ─────────────────────────────────────────
+# STEP 4: FIND BEST K FOR kNN
+# ─────────────────────────────────────────
+print("\n[7] Finding best k for kNN (k=1 to 10)...")
+k_range  = range(1, 10)
+k_scores = []
+for k in k_range:
+    knn = KNeighborsClassifier(n_neighbors=k)
+    scores = cross_val_score(knn, X_train_sc, y_train, cv=5, scoring='accuracy')
+    k_scores.append(scores.mean())
+
+best_k = k_range[np.argmax(k_scores)]
+print(f"    Best k = {best_k} with CV Accuracy = {max(k_scores):.4f}")
+
+# ─────────────────────────────────────────
+# STEP 5: TRAIN MODELS
+# ─────────────────────────────────────────
+# kNN
+knn = KNeighborsClassifier(n_neighbors=best_k)
+knn.fit(X_train_sc, y_train)
+knn_pred = knn.predict(X_test_sc)
+knn_prob = knn.predict_proba(X_test_sc)[:, 1]
+
+# Decision Tree
+dt = DecisionTreeClassifier(max_depth=5, random_state=42)
+dt.fit(X_train, y_train)
+dt_pred = dt.predict(X_test)
+dt_prob = dt.predict_proba(X_test)[:, 1]
+
+# ─────────────────────────────────────────
+# STEP 6: EVALUATION
+# ─────────────────────────────────────────
+print("\n[8] ─── k-NN RESULTS ───")
+print(f"    Accuracy : {accuracy_score(y_test, knn_pred):.4f}")
+print(f"    ROC-AUC  : {roc_auc_score(y_test, knn_prob):.4f}")
+print("\n    Classification Report:")
+print(classification_report(y_test, knn_pred))
+
+print("\n[9] ─── DECISION TREE RESULTS ───")
+print(f"    Accuracy : {accuracy_score(y_test, dt_pred):.4f}")
+print(f"    ROC-AUC  : {roc_auc_score(y_test, dt_prob):.4f}")
+print("\n    Classification Report:")
+print(classification_report(y_test, dt_pred))
+
+print("\n[10] Feature Importances (Decision Tree):")
+feat_imp = pd.DataFrame({
+    'Feature': X.columns,
+    'Importance': dt.feature_importances_
+}).sort_values('Importance', ascending=False)
+print(feat_imp.head(10).to_string(index=False))
+
+# ─────────────────────────────────────────
+# STEP 7: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(16, 10))
+fig.suptitle('EXP 4: Credit Risk - kNN & Decision Tree', fontsize=13, fontweight='bold')
+
+# Plot 1: k vs Accuracy
+axes[0,0].plot(list(k_range), k_scores, marker='o', color='steelblue')
+axes[0,0].axvline(best_k, color='red', linestyle='--', label=f'Best k={best_k}')
+axes[0,0].set_xlabel('k Value')
+axes[0,0].set_ylabel('CV Accuracy')
+axes[0,0].set_title('kNN: k vs Accuracy')
+axes[0,0].legend()
+
+# Plot 2: kNN Confusion Matrix
+cm_knn = confusion_matrix(y_test, knn_pred)
+sns.heatmap(cm_knn, annot=True, fmt='d', cmap='Blues', ax=axes[0,1])
+axes[0,1].set_title('kNN Confusion Matrix')
+axes[0,1].set_xlabel('Predicted')
+axes[0,1].set_ylabel('Actual')
+
+# Plot 3: DT Confusion Matrix
+cm_dt = confusion_matrix(y_test, dt_pred)
+sns.heatmap(cm_dt, annot=True, fmt='d', cmap='Oranges', ax=axes[0,2])
+axes[0,2].set_title('Decision Tree Confusion Matrix')
+axes[0,2].set_xlabel('Predicted')
+axes[0,2].set_ylabel('Actual')
+
+# Plot 4: ROC Curves
+fpr_knn, tpr_knn, _ = roc_curve(y_test, knn_prob)
+fpr_dt, tpr_dt, _   = roc_curve(y_test, dt_prob)
+axes[1,0].plot(fpr_knn, tpr_knn, label=f'kNN (AUC={roc_auc_score(y_test,knn_prob):.3f})', color='steelblue')
+axes[1,0].plot(fpr_dt,  tpr_dt,  label=f'DT  (AUC={roc_auc_score(y_test,dt_prob):.3f})',  color='tomato')
+axes[1,0].plot([0,1],[0,1],'k--')
+axes[1,0].set_xlabel('FPR')
+axes[1,0].set_ylabel('TPR')
+axes[1,0].set_title('ROC Curves')
+axes[1,0].legend()
+
+# Plot 5: Feature Importances
+feat_imp.head(10).plot(kind='barh', x='Feature', y='Importance', ax=axes[1,1],
+                       color='steelblue', legend=False)
+axes[1,1].set_title('DT Feature Importances (Top 10)')
+axes[1,1].invert_yaxis()
+
+# Plot 6: Model Accuracy Comparison
+models = ['kNN', 'Decision Tree']
+accs   = [accuracy_score(y_test, knn_pred), accuracy_score(y_test, dt_pred)]
+axes[1,2].bar(models, accs, color=['steelblue', 'tomato'])
+axes[1,2].set_ylim(0, 1.1)
+axes[1,2].set_title('Model Accuracy Comparison')
+axes[1,2].set_ylabel('Accuracy')
+for i, v in enumerate(accs):
+    axes[1,2].text(i, v + 0.01, f'{v:.4f}', ha='center', fontweight='bold')
+
+plt.tight_layout()
+plt.savefig('exp4_knn_dt.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 4 complete. Plot saved as exp4_knn_dt.png")

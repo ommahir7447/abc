@@ -1,0 +1,163 @@
+# SET 2 - Question 10
+# Dataset: Stroke Risk Dataset
+# Task: Ensemble Methods
+# Hint: Random Forest / Boosting
+
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.ensemble import (RandomForestClassifier, GradientBoostingClassifier,
+                               AdaBoostClassifier, VotingClassifier)
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import (accuracy_score, classification_report,
+                             roc_auc_score, confusion_matrix, ConfusionMatrixDisplay)
+import matplotlib.pyplot as plt
+import warnings
+warnings.filterwarnings('ignore')
+
+# Load dataset
+df = pd.read_csv('Stroke_Risk.csv')
+
+print("=" * 60)
+print("STROKE RISK - ENSEMBLE METHODS (Random Forest & Boosting)")
+print("=" * 60)
+print(f"\nShape: {df.shape}")
+print(df.head())
+print(f"\nStroke Distribution:\n{df['stroke'].value_counts()}")
+
+# ---- Preprocessing ----
+df.drop(columns=['id'], inplace=True, errors='ignore')
+df['bmi'] = pd.to_numeric(df['bmi'], errors='coerce')
+df.fillna(df.median(numeric_only=True), inplace=True)
+
+le = LabelEncoder()
+for col in df.select_dtypes(include='object').columns:
+    df[col] = le.fit_transform(df[col].astype(str))
+
+X = df.drop(columns=['stroke'])
+y = df['stroke']
+
+print(f"\nFeatures: {list(X.columns)}")
+
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(X)
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X_scaled, y, test_size=0.2, random_state=42, stratify=y)
+
+print(f"\nTrain: {X_train.shape[0]}, Test: {X_test.shape[0]}")
+
+# ---- 1. Baseline: Single Decision Tree ----
+print("\n--- 1. Baseline: Decision Tree ---")
+dt = DecisionTreeClassifier(random_state=42)
+dt.fit(X_train, y_train)
+y_pred_dt = dt.predict(X_test)
+acc_dt = accuracy_score(y_test, y_pred_dt)
+auc_dt = roc_auc_score(y_test, dt.predict_proba(X_test)[:, 1])
+print(f"  Accuracy: {acc_dt:.4f}, AUC: {auc_dt:.4f}")
+
+# ---- 2. Random Forest ----
+print("\n--- 2. Random Forest ---")
+rf = RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1)
+rf.fit(X_train, y_train)
+y_pred_rf = rf.predict(X_test)
+acc_rf = accuracy_score(y_test, y_pred_rf)
+auc_rf = roc_auc_score(y_test, rf.predict_proba(X_test)[:, 1])
+print(f"  Accuracy: {acc_rf:.4f}, AUC: {auc_rf:.4f}")
+print(f"\n  Cross-Val (5-fold): {cross_val_score(rf, X_scaled, y, cv=5, scoring='roc_auc').mean():.4f}")
+
+# ---- 3. AdaBoost ----
+print("\n--- 3. AdaBoost ---")
+ada = AdaBoostClassifier(n_estimators=100, random_state=42)
+ada.fit(X_train, y_train)
+y_pred_ada = ada.predict(X_test)
+acc_ada = accuracy_score(y_test, y_pred_ada)
+auc_ada = roc_auc_score(y_test, ada.predict_proba(X_test)[:, 1])
+print(f"  Accuracy: {acc_ada:.4f}, AUC: {auc_ada:.4f}")
+
+# ---- 4. Gradient Boosting ----
+print("\n--- 4. Gradient Boosting ---")
+gb = GradientBoostingClassifier(n_estimators=100, learning_rate=0.1,
+                                  max_depth=3, random_state=42)
+gb.fit(X_train, y_train)
+y_pred_gb = gb.predict(X_test)
+acc_gb = accuracy_score(y_test, y_pred_gb)
+auc_gb = roc_auc_score(y_test, gb.predict_proba(X_test)[:, 1])
+print(f"  Accuracy: {acc_gb:.4f}, AUC: {auc_gb:.4f}")
+
+# ---- 5. Voting Ensemble ----
+print("\n--- 5. Voting Classifier (RF + AdaBoost + GB) ---")
+voting = VotingClassifier(estimators=[
+    ('rf', RandomForestClassifier(n_estimators=100, random_state=42)),
+    ('ada', AdaBoostClassifier(n_estimators=100, random_state=42)),
+    ('gb', GradientBoostingClassifier(n_estimators=100, random_state=42))
+], voting='soft')
+voting.fit(X_train, y_train)
+y_pred_vote = voting.predict(X_test)
+acc_vote = accuracy_score(y_test, y_pred_vote)
+auc_vote = roc_auc_score(y_test, voting.predict_proba(X_test)[:, 1])
+print(f"  Accuracy: {acc_vote:.4f}, AUC: {auc_vote:.4f}")
+
+# ---- Summary ----
+print("\n--- Ensemble Comparison Summary ---")
+print(f"  {'Model':<25} {'Accuracy':>10} {'AUC-ROC':>10}")
+print(f"  {'-'*45}")
+for name, acc, auc in [('Decision Tree', acc_dt, auc_dt),
+                         ('Random Forest', acc_rf, auc_rf),
+                         ('AdaBoost', acc_ada, auc_ada),
+                         ('Gradient Boosting', acc_gb, auc_gb),
+                         ('Voting Ensemble', acc_vote, auc_vote)]:
+    print(f"  {name:<25} {acc:>10.4f} {auc:>10.4f}")
+
+# Feature Importance (Random Forest)
+fi = pd.Series(rf.feature_importances_, index=X.columns).sort_values(ascending=False)
+print(f"\n  Top Features (Random Forest):\n{fi}")
+
+# ---- Visualizations ----
+fig, axes = plt.subplots(2, 2, figsize=(14, 11))
+fig.suptitle('Stroke Risk - Ensemble Methods', fontsize=14)
+
+# Accuracy comparison
+models_names = ['Decision\nTree', 'Random\nForest', 'AdaBoost',
+                 'Gradient\nBoosting', 'Voting\nEnsemble']
+accuracies = [acc_dt, acc_rf, acc_ada, acc_gb, acc_vote]
+aucs = [auc_dt, auc_rf, auc_ada, auc_gb, auc_vote]
+
+x = np.arange(len(models_names))
+w = 0.35
+axes[0, 0].bar(x - w/2, accuracies, w, label='Accuracy', color='steelblue')
+axes[0, 0].bar(x + w/2, aucs, w, label='AUC-ROC', color='coral')
+axes[0, 0].set_title('Model Comparison')
+axes[0, 0].set_xticks(x)
+axes[0, 0].set_xticklabels(models_names, fontsize=9)
+axes[0, 0].set_ylim(0.5, 1.0)
+axes[0, 0].legend()
+
+# Confusion Matrix - Best model (Gradient Boosting)
+cm = confusion_matrix(y_test, y_pred_gb)
+ConfusionMatrixDisplay(cm, display_labels=['No Stroke', 'Stroke']).plot(
+    ax=axes[0, 1], colorbar=False)
+axes[0, 1].set_title('Gradient Boosting - Confusion Matrix')
+
+# Feature Importance
+fi.plot(kind='barh', ax=axes[1, 0], color='teal')
+axes[1, 0].set_title('Random Forest - Feature Importance')
+
+# GB: n_estimators vs accuracy
+n_est_range = [10, 25, 50, 100]
+gb_accs = []
+for n in n_est_range:
+    gb_n = GradientBoostingClassifier(n_estimators=n, random_state=42)
+    gb_n.fit(X_train, y_train)
+    gb_accs.append(accuracy_score(y_test, gb_n.predict(X_test)))
+
+axes[1, 1].plot(n_est_range, gb_accs, 'g-o')
+axes[1, 1].set_title('Gradient Boosting: n_estimators vs Accuracy')
+axes[1, 1].set_xlabel('n_estimators')
+axes[1, 1].set_ylabel('Accuracy')
+
+plt.tight_layout()
+plt.savefig('Q10_StrokeRisk_Ensemble.png', dpi=100)
+plt.show()
+print("\nPlot saved as Q10_StrokeRisk_Ensemble.png")

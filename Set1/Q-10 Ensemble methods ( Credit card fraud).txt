@@ -1,0 +1,230 @@
+# EXP 10 - CO5 | Dataset: Credit Card Fraud Detection
+# Task: Ensemble Methods (Random Forest, AdaBoost, GBM, Bagging, Voting)
+# Kaggle dataset: "Credit Card Fraud Detection" (creditcard.csv)
+# FAST VERSION: Smart sampling, small estimators, fast params
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import (RandomForestClassifier, GradientBoostingClassifier,
+                               AdaBoostClassifier, BaggingClassifier, VotingClassifier)
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import (accuracy_score, confusion_matrix, classification_report,
+                              roc_auc_score, roc_curve, precision_recall_curve,
+                              average_precision_score)
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD — read only what we need
+# ─────────────────────────────────────────
+# creditcard.csv has ~284k rows; we load all but sample smartly below
+try:
+    df = pd.read_csv('creditcard_fraud_detection.csv')
+    print(f"Loaded: creditcard_fraud_detection.csv  ({len(df):,} rows)")
+    target_col  = 'Class'
+    class_names = ['Legit', 'Fraud']
+except FileNotFoundError:
+    try:
+        df = pd.read_csv('credit_card_fraud.csv')
+        print(f"Loaded: credit_card_fraud.csv  ({len(df):,} rows)")
+        target_col  = df.columns[-1]
+        class_names = ['Legit', 'Fraud']
+    except FileNotFoundError:
+        print("Place creditcard.csv in the same folder.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 10: ENSEMBLE METHODS  (FAST VERSION)")
+print("="*55)
+
+print(f"\n[1] Full dataset shape : {df.shape}")
+print(f"[2] Class distribution :\n{df[target_col].value_counts()}")
+print(f"\n    Fraud ratio : {df[target_col].mean()*100:.3f}%")
+
+# ─────────────────────────────────────────
+# STEP 2: FAST BALANCED SAMPLING
+# Keep ALL fraud rows + equal legit rows (max 2000 each)
+# ─────────────────────────────────────────
+fraud     = df[df[target_col] == 1]
+non_fraud = df[df[target_col] == 0]
+
+N_FRAUD   = min(len(fraud), 2000)
+N_LEGIT   = N_FRAUD                    # balanced 50-50 for fast training
+
+fraud_sample  = fraud.sample(n=N_FRAUD,  random_state=42)
+legit_sample  = non_fraud.sample(n=N_LEGIT, random_state=42)
+df_small      = pd.concat([fraud_sample, legit_sample]).sample(frac=1, random_state=42)
+
+print(f"\n[3] Sampled dataset : {len(df_small)} rows  "
+      f"(Fraud={N_FRAUD}, Legit={N_LEGIT})")
+
+# ─────────────────────────────────────────
+# STEP 3: PREPROCESSING
+# ─────────────────────────────────────────
+df_small = df_small.copy()
+for col in df_small.select_dtypes(include=np.number).columns:
+    df_small[col].fillna(df_small[col].median(), inplace=True)
+
+if 'Time' in df_small.columns:
+    df_small.drop(columns=['Time'], inplace=True)
+
+if 'Amount' in df_small.columns:
+    sc_amt = StandardScaler()
+    df_small['Amount'] = sc_amt.fit_transform(df_small[['Amount']])
+
+print(f"[4] Missing values : {df_small.isnull().sum().sum()}")
+
+X = df_small.drop(columns=[target_col])
+y = df_small[target_col]
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y)
+
+print(f"[5] Train: {X_train.shape}  |  Test: {X_test.shape}")
+
+# ─────────────────────────────────────────
+# STEP 4: DEFINE MODELS  (n_estimators kept small for speed)
+# ─────────────────────────────────────────
+models = {
+    'Decision Tree\n(Base)':   DecisionTreeClassifier(max_depth=5, random_state=42),
+    'Bagging':                  BaggingClassifier(n_estimators=30, random_state=42, n_jobs=-1),
+    'Random Forest':            RandomForestClassifier(n_estimators=50, max_depth=8,
+                                                       random_state=42, n_jobs=-1),
+    'AdaBoost':                 AdaBoostClassifier(n_estimators=50, learning_rate=0.1,
+                                                    random_state=42),
+    'Gradient Boosting':        GradientBoostingClassifier(n_estimators=50, max_depth=3,
+                                                            learning_rate=0.1,
+                                                            subsample=0.8,
+                                                            random_state=42),
+}
+
+# ─────────────────────────────────────────
+# STEP 5: TRAIN & EVALUATE
+# ─────────────────────────────────────────
+print("\n[6] Training models...")
+results = {}
+for name, model in models.items():
+    model.fit(X_train, y_train)
+    pred = model.predict(X_test)
+    prob = model.predict_proba(X_test)[:, 1]
+    acc  = accuracy_score(y_test, pred)
+    auc  = roc_auc_score(y_test, prob)
+    ap   = average_precision_score(y_test, prob)
+    clean = name.replace('\n', ' ')
+    results[clean] = {'model': model, 'pred': pred, 'prob': prob,
+                      'acc': acc, 'auc': auc, 'ap': ap}
+    print(f"    {clean:26s} | Acc={acc:.4f} | AUC={auc:.4f} | AP={ap:.4f}")
+
+# ─────────────────────────────────────────
+# STEP 6: VOTING ENSEMBLE
+# ─────────────────────────────────────────
+print("\n[7] Voting Ensemble (RF + AdaBoost + GBM)...")
+voting_clf = VotingClassifier(
+    estimators=[
+        ('rf',  RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=-1)),
+        ('ada', AdaBoostClassifier(n_estimators=50, random_state=42)),
+        ('gbm', GradientBoostingClassifier(n_estimators=50, max_depth=3,
+                                            subsample=0.8, random_state=42)),
+    ],
+    voting='soft', n_jobs=-1
+)
+voting_clf.fit(X_train, y_train)
+voting_pred = voting_clf.predict(X_test)
+voting_prob = voting_clf.predict_proba(X_test)[:, 1]
+voting_acc  = accuracy_score(y_test, voting_pred)
+voting_auc  = roc_auc_score(y_test, voting_prob)
+print(f"    Voting Ensemble -> Accuracy: {voting_acc:.4f} | AUC: {voting_auc:.4f}")
+
+best_name = max(results, key=lambda k: results[k]['auc'])
+best      = results[best_name]
+print(f"\n[8] Best Model: {best_name}")
+print(f"    Accuracy : {best['acc']:.4f}  |  AUC : {best['auc']:.4f}")
+print("\n    Classification Report:")
+print(classification_report(y_test, best['pred'], target_names=class_names))
+
+# ─────────────────────────────────────────
+# STEP 7: VISUALIZATIONS
+# ─────────────────────────────────────────
+colors_list = ['lightgray','skyblue','steelblue','orange','tomato']
+names       = list(results.keys())
+
+fig, axes = plt.subplots(2, 3, figsize=(17, 11))
+fig.suptitle('EXP 10: Credit Card Fraud - Ensemble Methods (Fast)',
+             fontsize=13, fontweight='bold')
+
+# Plot 1: Accuracy Comparison
+accs = [results[n]['acc'] for n in names]
+bars = axes[0,0].bar(range(len(names)), accs, color=colors_list)
+axes[0,0].set_xticks(range(len(names)))
+axes[0,0].set_xticklabels([n.split(' ')[0] for n in names], fontsize=9)
+axes[0,0].set_ylim(0, 1.1)
+axes[0,0].set_title('Accuracy Comparison')
+axes[0,0].set_ylabel('Accuracy')
+for bar, acc in zip(bars, accs):
+    axes[0,0].text(bar.get_x() + bar.get_width()/2,
+                   acc + 0.005, f'{acc:.4f}', ha='center', fontsize=8)
+
+# Plot 2: AUC Comparison
+aucs = [results[n]['auc'] for n in names]
+bars2 = axes[0,1].bar(range(len(names)), aucs, color=colors_list)
+axes[0,1].set_xticks(range(len(names)))
+axes[0,1].set_xticklabels([n.split(' ')[0] for n in names], fontsize=9)
+axes[0,1].set_ylim(0, 1.1)
+axes[0,1].set_title('ROC-AUC Comparison')
+axes[0,1].set_ylabel('AUC')
+for bar, auc in zip(bars2, aucs):
+    axes[0,1].text(bar.get_x() + bar.get_width()/2,
+                   auc + 0.005, f'{auc:.4f}', ha='center', fontsize=8)
+
+# Plot 3: ROC Curves
+for i, (name, res) in enumerate(results.items()):
+    fpr, tpr, _ = roc_curve(y_test, res['prob'])
+    axes[0,2].plot(fpr, tpr,
+                   label=f"{name.split('(')[0].strip()} ({res['auc']:.3f})",
+                   color=colors_list[i], lw=1.5)
+fpr_v, tpr_v, _ = roc_curve(y_test, voting_prob)
+axes[0,2].plot(fpr_v, tpr_v, label=f"Voting ({voting_auc:.3f})",
+               color='black', lw=2, linestyle='--')
+axes[0,2].plot([0,1],[0,1],'gray', linestyle=':')
+axes[0,2].set_xlabel('FPR')
+axes[0,2].set_ylabel('TPR')
+axes[0,2].set_title('ROC Curves')
+axes[0,2].legend(fontsize=7)
+
+# Plot 4: Confusion Matrix (Best)
+cm = confusion_matrix(y_test, best['pred'])
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=axes[1,0],
+            xticklabels=class_names, yticklabels=class_names)
+axes[1,0].set_title(f'Confusion Matrix ({best_name.split("(")[0].strip()})')
+axes[1,0].set_xlabel('Predicted')
+axes[1,0].set_ylabel('Actual')
+
+# Plot 5: Precision-Recall Curves
+for i, (name, res) in enumerate(results.items()):
+    prec, rec, _ = precision_recall_curve(y_test, res['prob'])
+    axes[1,1].plot(rec, prec,
+                   label=f"{name.split('(')[0].strip()} (AP={res['ap']:.3f})",
+                   color=colors_list[i], lw=1.5)
+axes[1,1].set_xlabel('Recall')
+axes[1,1].set_ylabel('Precision')
+axes[1,1].set_title('Precision-Recall Curves')
+axes[1,1].legend(fontsize=7)
+
+# Plot 6: Feature Importances (Random Forest)
+rf_model = results['Random Forest']['model']
+fi_df = pd.DataFrame({'Feature': X.columns,
+                       'Importance': rf_model.feature_importances_})
+fi_df = fi_df.sort_values('Importance', ascending=True).tail(10)
+fi_df.plot(kind='barh', x='Feature', y='Importance', ax=axes[1,2],
+           color='steelblue', legend=False)
+axes[1,2].set_title('RF Feature Importances (Top 10)')
+
+plt.tight_layout()
+plt.savefig('exp10_ensemble.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 10 complete. Plot saved as exp10_ensemble.png")

@@ -1,0 +1,146 @@
+# EXP 1 - CO1 | Dataset: Spam Email Detection
+# Task: Data Exploration & Profiling
+# Works with: UCI/Kaggle spam datasets (spam.csv, emails.csv, etc.)
+# Common Kaggle dataset: "SMS Spam Collection Dataset" or "Email Spam Detection"
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+# Try common column names used in Kaggle spam datasets
+try:
+    df = pd.read_csv('Spam_Email_Detection.csv', encoding='latin-1')
+    # Rename columns if they are v1, v2 style (SMS Spam Collection)
+    if 'v1' in df.columns:
+        df = df[['v1', 'v2']].rename(columns={'v1': 'label', 'v2': 'text'})
+    elif 'Category' in df.columns:
+        df = df.rename(columns={'Category': 'label', 'Message': 'text'})
+    print("Dataset loaded: spam.csv")
+except:
+    try:
+        df = pd.read_csv('emails.csv')
+        if 'spam' in df.columns:
+            df = df.rename(columns={'text': 'text', 'spam': 'label'})
+            df['label'] = df['label'].map({1: 'spam', 0: 'ham'})
+        print("Dataset loaded: emails.csv")
+    except:
+        print("Place your spam dataset CSV in the same folder and update filename above.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 1: DATA EXPLORATION & PROFILING")
+print("="*55)
+
+# ─────────────────────────────────────────
+# STEP 2: BASIC SHAPE & INFO
+# ─────────────────────────────────────────
+print("\n[1] Dataset Shape:", df.shape)
+print("\n[2] First 5 Rows:")
+print(df.head())
+
+print("\n[3] Dataset Info:")
+print(df.info())
+
+print("\n[4] Data Types:")
+print(df.dtypes)
+
+# ─────────────────────────────────────────
+# STEP 3: MISSING VALUES
+# ─────────────────────────────────────────
+print("\n[5] Missing Values:")
+missing = df.isnull().sum()
+missing_pct = (df.isnull().sum() / len(df)) * 100
+missing_df = pd.DataFrame({'Missing Count': missing, 'Missing %': missing_pct})
+print(missing_df)
+
+# ─────────────────────────────────────────
+# STEP 4: CLASS DISTRIBUTION
+# ─────────────────────────────────────────
+print("\n[6] Class Distribution (Spam vs Ham):")
+print(df['label'].value_counts())
+print("\nPercentage:")
+print(df['label'].value_counts(normalize=True) * 100)
+
+# ─────────────────────────────────────────
+# STEP 5: FEATURE ENGINEERING FOR PROFILING
+# ─────────────────────────────────────────
+df['text'] = df['text'].astype(str)
+df['char_count']    = df['text'].apply(len)
+df['word_count']    = df['text'].apply(lambda x: len(x.split()))
+df['unique_words']  = df['text'].apply(lambda x: len(set(x.split())))
+df['avg_word_len']  = df['text'].apply(lambda x: np.mean([len(w) for w in x.split()]) if x.split() else 0)
+df['digit_count']   = df['text'].apply(lambda x: sum(c.isdigit() for c in x))
+df['upper_count']   = df['text'].apply(lambda x: sum(c.isupper() for c in x))
+df['special_count'] = df['text'].apply(lambda x: sum(not c.isalnum() and not c.isspace() for c in x))
+
+print("\n[7] Statistical Summary of Text Features:")
+print(df[['char_count','word_count','unique_words','avg_word_len','digit_count','upper_count']].describe())
+
+print("\n[8] Mean feature values by Label:")
+print(df.groupby('label')[['char_count','word_count','digit_count','upper_count','special_count']].mean())
+
+# ─────────────────────────────────────────
+# STEP 6: DUPLICATE CHECK
+# ─────────────────────────────────────────
+print(f"\n[9] Duplicate Rows: {df.duplicated().sum()}")
+print(f"    Duplicate Texts: {df['text'].duplicated().sum()}")
+
+# ─────────────────────────────────────────
+# STEP 7: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(15, 9))
+fig.suptitle('EXP 1: Spam Email Data Exploration & Profiling', fontsize=14, fontweight='bold')
+
+# Plot 1: Class Distribution
+label_counts = df['label'].value_counts()
+axes[0,0].bar(label_counts.index, label_counts.values, color=['steelblue','tomato'])
+axes[0,0].set_title('Spam vs Ham Distribution')
+axes[0,0].set_xlabel('Label')
+axes[0,0].set_ylabel('Count')
+for i, v in enumerate(label_counts.values):
+    axes[0,0].text(i, v + 5, str(v), ha='center', fontweight='bold')
+
+# Plot 2: Character Count Distribution
+df[df['label']=='ham']['char_count'].plot(kind='hist', bins=40, alpha=0.7, ax=axes[0,1], color='steelblue', label='Ham')
+df[df['label']=='spam']['char_count'].plot(kind='hist', bins=40, alpha=0.7, ax=axes[0,1], color='tomato', label='Spam')
+axes[0,1].set_title('Character Count Distribution')
+axes[0,1].set_xlabel('Character Count')
+axes[0,1].legend()
+
+# Plot 3: Word Count Distribution
+df[df['label']=='ham']['word_count'].plot(kind='hist', bins=30, alpha=0.7, ax=axes[0,2], color='steelblue', label='Ham')
+df[df['label']=='spam']['word_count'].plot(kind='hist', bins=30, alpha=0.7, ax=axes[0,2], color='tomato', label='Spam')
+axes[0,2].set_title('Word Count Distribution')
+axes[0,2].set_xlabel('Word Count')
+axes[0,2].legend()
+
+# Plot 4: Missing Values Heatmap
+sns.heatmap(df[['char_count','word_count','digit_count','upper_count']].isnull(),
+            yticklabels=False, cbar=False, cmap='viridis', ax=axes[1,0])
+axes[1,0].set_title('Missing Values Heatmap')
+
+# Plot 5: Avg Word Length by Label
+df.groupby('label')['avg_word_len'].mean().plot(kind='bar', ax=axes[1,1], color=['steelblue','tomato'])
+axes[1,1].set_title('Avg Word Length by Label')
+axes[1,1].set_xlabel('Label')
+axes[1,1].set_ylabel('Avg Word Length')
+axes[1,1].tick_params(axis='x', rotation=0)
+
+# Plot 6: Unique Words by Label (Boxplot)
+spam_mask = df['label'] == 'spam'
+axes[1,2].boxplot([df[~spam_mask]['unique_words'], df[spam_mask]['unique_words']],
+                   labels=['Ham', 'Spam'])
+axes[1,2].set_title('Unique Words by Label (Boxplot)')
+axes[1,2].set_ylabel('Unique Word Count')
+
+plt.tight_layout()
+plt.savefig('exp1_exploration.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 1 complete. Plot saved as exp1_exploration.png")

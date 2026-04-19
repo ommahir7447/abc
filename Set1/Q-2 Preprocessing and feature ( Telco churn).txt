@@ -1,0 +1,196 @@
+# EXP 2 - CO1 | Dataset: Telco Customer Churn
+# Task: Preprocessing & Feature Scaling
+# Kaggle dataset: "Telco Customer Churn" by IBM (WA_Fn-UseC_-Telco-Customer-Churn.csv)
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import LabelEncoder, StandardScaler, MinMaxScaler, RobustScaler
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('Telco_Customer_Churn.csv')
+    print("Dataset loaded successfully.")
+except:
+    try:
+        df = pd.read_csv('telco_churn.csv')
+        print("Dataset loaded successfully.")
+    except:
+        print("Please place the Telco Churn CSV in the same folder.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 2: PREPROCESSING & FEATURE SCALING")
+print("="*55)
+
+print("\n[1] Shape:", df.shape)
+print("\n[2] First 5 rows:")
+print(df.head())
+
+# ─────────────────────────────────────────
+# STEP 2: HANDLE MISSING VALUES
+# ─────────────────────────────────────────
+print("\n[3] Missing Values BEFORE handling:")
+print(df.isnull().sum()[df.isnull().sum() > 0])
+
+# TotalCharges has spaces as missing values in this dataset
+if 'TotalCharges' in df.columns:
+    df['TotalCharges'] = pd.to_numeric(df['TotalCharges'], errors='coerce')
+
+print("\n    Missing Values AFTER coercion:")
+print(df.isnull().sum()[df.isnull().sum() > 0])
+
+# Fill numeric nulls with median
+numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+for col in numeric_cols:
+    if df[col].isnull().sum() > 0:
+        df[col].fillna(df[col].median(), inplace=True)
+        print(f"    Filled '{col}' nulls with median: {df[col].median():.2f}")
+
+# Fill categorical nulls with mode
+cat_cols = df.select_dtypes(include='object').columns.tolist()
+for col in cat_cols:
+    if df[col].isnull().sum() > 0:
+        df[col].fillna(df[col].mode()[0], inplace=True)
+
+print("\n[4] Missing Values AFTER handling:")
+print(df.isnull().sum().sum(), "total missing values remaining")
+
+# ─────────────────────────────────────────
+# STEP 3: DROP IRRELEVANT COLUMNS
+# ─────────────────────────────────────────
+if 'customerID' in df.columns:
+    df.drop(columns=['customerID'], inplace=True)
+    print("\n[5] Dropped 'customerID' column (not useful for modeling)")
+
+# ─────────────────────────────────────────
+# STEP 4: ENCODING CATEGORICAL VARIABLES
+# ─────────────────────────────────────────
+print("\n[6] Encoding Categorical Variables:")
+
+# Binary columns - Label Encoding
+binary_cols = [col for col in df.select_dtypes('object').columns
+               if df[col].nunique() == 2]
+le = LabelEncoder()
+for col in binary_cols:
+    df[col] = le.fit_transform(df[col])
+    print(f"    Label Encoded: {col}")
+
+# Multi-class columns - One-Hot Encoding
+multi_cols = [col for col in df.select_dtypes('object').columns
+              if df[col].nunique() > 2]
+print(f"\n    One-Hot Encoding columns: {multi_cols}")
+df = pd.get_dummies(df, columns=multi_cols, drop_first=True)
+
+print(f"\n    Shape after encoding: {df.shape}")
+
+# ─────────────────────────────────────────
+# STEP 5: FEATURE SCALING
+# ─────────────────────────────────────────
+# Identify numeric columns to scale (exclude encoded binary)
+scale_cols = ['tenure', 'MonthlyCharges', 'TotalCharges']
+scale_cols = [c for c in scale_cols if c in df.columns]
+
+print(f"\n[7] Feature Scaling on: {scale_cols}")
+print("\n    Before Scaling:")
+print(df[scale_cols].describe().round(2))
+
+# Standard Scaler
+std_scaler = StandardScaler()
+df_std = df.copy()
+df_std[scale_cols] = std_scaler.fit_transform(df[scale_cols])
+
+# MinMax Scaler
+mm_scaler = MinMaxScaler()
+df_mm = df.copy()
+df_mm[scale_cols] = mm_scaler.fit_transform(df[scale_cols])
+
+# Robust Scaler
+rb_scaler = RobustScaler()
+df_rb = df.copy()
+df_rb[scale_cols] = rb_scaler.fit_transform(df[scale_cols])
+
+print("\n    After Standard Scaling:")
+print(df_std[scale_cols].describe().round(3))
+
+print("\n    After MinMax Scaling (range 0-1):")
+print(df_mm[scale_cols].describe().round(3))
+
+# ─────────────────────────────────────────
+# STEP 6: OUTLIER DETECTION (IQR)
+# ─────────────────────────────────────────
+print("\n[8] Outlier Detection using IQR:")
+for col in scale_cols:
+    Q1 = df[col].quantile(0.25)
+    Q3 = df[col].quantile(0.75)
+    IQR = Q3 - Q1
+    lower = Q1 - 1.5 * IQR
+    upper = Q3 + 1.5 * IQR
+    outliers = df[(df[col] < lower) | (df[col] > upper)].shape[0]
+    print(f"    {col}: {outliers} outliers (IQR range: {lower:.2f} to {upper:.2f})")
+
+# ─────────────────────────────────────────
+# STEP 7: CORRELATION
+# ─────────────────────────────────────────
+print("\n[9] Correlation with Target (Churn):")
+if 'Churn' in df.columns:
+    corr = df.corr()['Churn'].sort_values(ascending=False)
+    print(corr.head(10))
+
+# ─────────────────────────────────────────
+# STEP 8: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(15, 9))
+fig.suptitle('EXP 2: Telco Churn - Preprocessing & Feature Scaling', fontsize=13, fontweight='bold')
+
+# Plot 1: Class Balance
+if 'Churn' in df.columns:
+    churn_counts = df['Churn'].value_counts()
+    axes[0,0].bar(['No Churn (0)', 'Churn (1)'], churn_counts.values, color=['steelblue', 'tomato'])
+    axes[0,0].set_title('Churn Distribution')
+    axes[0,0].set_ylabel('Count')
+
+# Plot 2: Original vs Scaled comparison for MonthlyCharges
+if 'MonthlyCharges' in df.columns:
+    axes[0,1].hist(df['MonthlyCharges'], bins=30, color='steelblue', alpha=0.7)
+    axes[0,1].set_title('MonthlyCharges - Original')
+
+if 'MonthlyCharges' in df_std.columns:
+    axes[0,2].hist(df_std['MonthlyCharges'], bins=30, color='tomato', alpha=0.7)
+    axes[0,2].set_title('MonthlyCharges - Standard Scaled')
+
+# Plot 3: Correlation Heatmap (top features)
+if 'Churn' in df.columns:
+    top_corr_cols = df.corr()['Churn'].abs().sort_values(ascending=False).head(8).index
+    corr_matrix = df[top_corr_cols].corr()
+    sns.heatmap(corr_matrix, annot=True, fmt='.2f', cmap='coolwarm',
+                ax=axes[1,0], cbar=True, square=True, annot_kws={'size': 7})
+    axes[1,0].set_title('Correlation Heatmap (Top 8 Features)')
+
+# Plot 4: Boxplot before scaling
+if scale_cols:
+    df_melt = df[scale_cols].melt(var_name='Feature', value_name='Value')
+    df_melt.boxplot(by='Feature', column='Value', ax=axes[1,1])
+    axes[1,1].set_title('Boxplot - Before Scaling')
+    plt.sca(axes[1,1])
+    plt.title('Boxplot - Before Scaling')
+
+# Plot 5: Boxplot after standard scaling
+if scale_cols:
+    df_std_melt = df_std[scale_cols].melt(var_name='Feature', value_name='Value')
+    df_std_melt.boxplot(by='Feature', column='Value', ax=axes[1,2])
+    axes[1,2].set_title('Boxplot - After Standard Scaling')
+    plt.sca(axes[1,2])
+    plt.title('Boxplot - After Standard Scaling')
+
+plt.tight_layout()
+plt.savefig('exp2_preprocessing.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 2 complete. Plot saved as exp2_preprocessing.png")
+print(f"Final dataset shape: {df.shape}")

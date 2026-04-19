@@ -1,0 +1,230 @@
+# EXP 9 - CO5 | Dataset: Diabetes Risk Prediction
+# Task: Hyperparameter Tuning (Grid Search & Random Search)
+# Kaggle dataset: "Pima Indians Diabetes Database" (diabetes.csv)
+# sklearn also has this dataset available
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import (train_test_split, GridSearchCV,
+                                      RandomizedSearchCV, cross_val_score)
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.svm import SVC
+from sklearn.metrics import (accuracy_score, confusion_matrix,
+                              classification_report, roc_auc_score, roc_curve)
+import time
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('diabetes_risk.csv')
+    print("Loaded: diabetes_risk.csv")
+    target_col = 'Outcome'
+    class_names = ['No Diabetes', 'Diabetes']
+except:
+    try:
+        df = pd.read_csv('diabetes_prediction.csv')
+        print("Loaded: diabetes_prediction.csv")
+        target_col = df.columns[-1]
+        class_names = ['Negative', 'Positive']
+    except:
+        print("Place your diabetes dataset CSV in the same folder.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 9: HYPERPARAMETER TUNING")
+print("="*55)
+
+print("\n[1] Shape:", df.shape)
+print("\n[2] Head:")
+print(df.head())
+print(f"\n[3] Target: {target_col}")
+print(df[target_col].value_counts())
+
+# ─────────────────────────────────────────
+# STEP 2: PREPROCESSING
+# ─────────────────────────────────────────
+# For Pima dataset: 0 in physiological columns means missing
+zero_cols = ['Glucose','BloodPressure','SkinThickness','Insulin','BMI']
+for col in zero_cols:
+    if col in df.columns:
+        df[col] = df[col].replace(0, np.nan)
+        df[col].fillna(df[col].median(), inplace=True)
+
+for col in df.select_dtypes(include=np.number).columns:
+    df[col].fillna(df[col].median(), inplace=True)
+
+print(f"\n[4] Missing values after handling: {df.isnull().sum().sum()}")
+
+X = df.drop(columns=[target_col])
+y = df[target_col]
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y)
+
+scaler = StandardScaler()
+X_train_sc = scaler.fit_transform(X_train)
+X_test_sc  = scaler.transform(X_test)
+
+print(f"\n[5] Train: {X_train.shape} | Test: {X_test.shape}")
+
+# ─────────────────────────────────────────
+# STEP 3: BASELINE MODELS (Default Params)
+# ─────────────────────────────────────────
+print("\n[6] Baseline Models (Default Hyperparameters):")
+rf_base  = RandomForestClassifier(random_state=42)
+svm_base = SVC(probability=True, random_state=42)
+
+rf_base.fit(X_train, y_train)
+svm_base.fit(X_train_sc, y_train)
+
+rf_base_acc  = accuracy_score(y_test, rf_base.predict(X_test))
+svm_base_acc = accuracy_score(y_test, svm_base.predict(X_test_sc))
+print(f"    Random Forest (default) : {rf_base_acc:.4f}")
+print(f"    SVM           (default) : {svm_base_acc:.4f}")
+
+# ─────────────────────────────────────────
+# STEP 4: GRID SEARCH (Random Forest)
+# ─────────────────────────────────────────
+print("\n[7] Grid Search - Random Forest:")
+rf_param_grid = {
+    'n_estimators': [50, 100, 200],
+    'max_depth':    [None, 5, 10, 15],
+    'min_samples_split': [2, 5, 10],
+    'max_features': ['sqrt', 'log2'],
+}
+start = time.time()
+grid_rf = GridSearchCV(RandomForestClassifier(random_state=42),
+                       rf_param_grid, cv=5, scoring='accuracy',
+                       n_jobs=-1, verbose=0)
+grid_rf.fit(X_train, y_train)
+grid_time = time.time() - start
+
+print(f"    Best Params : {grid_rf.best_params_}")
+print(f"    Best CV Acc : {grid_rf.best_score_:.4f}")
+print(f"    Time Taken  : {grid_time:.2f}s")
+
+grid_pred = grid_rf.predict(X_test)
+grid_prob = grid_rf.predict_proba(X_test)[:, 1]
+grid_acc  = accuracy_score(y_test, grid_pred)
+grid_auc  = roc_auc_score(y_test, grid_prob)
+print(f"    Test Accuracy : {grid_acc:.4f} | AUC: {grid_auc:.4f}")
+
+# ─────────────────────────────────────────
+# STEP 5: RANDOM SEARCH (SVM)
+# ─────────────────────────────────────────
+from scipy.stats import uniform, randint
+
+print("\n[8] Random Search - SVM:")
+svm_param_dist = {
+    'C':      uniform(0.01, 100),
+    'gamma':  uniform(0.001, 1),
+    'kernel': ['rbf', 'linear', 'poly'],
+}
+start = time.time()
+rand_svm = RandomizedSearchCV(SVC(probability=True, random_state=42),
+                               svm_param_dist, n_iter=30, cv=5,
+                               scoring='accuracy', n_jobs=-1,
+                               random_state=42, verbose=0)
+rand_svm.fit(X_train_sc, y_train)
+rand_time = time.time() - start
+
+print(f"    Best Params : {rand_svm.best_params_}")
+print(f"    Best CV Acc : {rand_svm.best_score_:.4f}")
+print(f"    Time Taken  : {rand_time:.2f}s")
+
+rand_pred = rand_svm.predict(X_test_sc)
+rand_prob = rand_svm.predict_proba(X_test_sc)[:, 1]
+rand_acc  = accuracy_score(y_test, rand_pred)
+rand_auc  = roc_auc_score(y_test, rand_prob)
+print(f"    Test Accuracy : {rand_acc:.4f} | AUC: {rand_auc:.4f}")
+
+# ─────────────────────────────────────────
+# STEP 6: SUMMARY
+# ─────────────────────────────────────────
+print("\n[9] ─── FINAL SUMMARY ───")
+print(f"    RF  (Default)   : {rf_base_acc:.4f}")
+print(f"    SVM (Default)   : {svm_base_acc:.4f}")
+print(f"    RF  (GridSearch): {grid_acc:.4f} ← improvement: {grid_acc-rf_base_acc:+.4f}")
+print(f"    SVM (RandSearch): {rand_acc:.4f} ← improvement: {rand_acc-svm_base_acc:+.4f}")
+
+print("\n    Best RF Classification Report:")
+print(classification_report(y_test, grid_pred, target_names=class_names))
+
+# ─────────────────────────────────────────
+# STEP 7: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(16, 10))
+fig.suptitle('EXP 9: Diabetes - Hyperparameter Tuning (Grid & Random Search)',
+             fontsize=13, fontweight='bold')
+
+# Plot 1: Accuracy Comparison
+models  = ['RF Default', 'SVM Default', 'RF Grid', 'SVM Rand']
+accs    = [rf_base_acc, svm_base_acc, grid_acc, rand_acc]
+clrs    = ['lightgray','lightgray','steelblue','tomato']
+bars    = axes[0,0].bar(models, accs, color=clrs)
+axes[0,0].set_ylim(0, 1.1)
+axes[0,0].set_title('Accuracy: Default vs Tuned')
+axes[0,0].set_ylabel('Accuracy')
+axes[0,0].tick_params(axis='x', rotation=15)
+for bar, acc in zip(bars, accs):
+    axes[0,0].text(bar.get_x() + bar.get_width()/2, acc + 0.01,
+                   f'{acc:.4f}', ha='center', fontsize=8)
+
+# Plot 2: RF Grid Search results - CV scores per param combo
+cv_results = pd.DataFrame(grid_rf.cv_results_)
+top20 = cv_results.nlargest(20, 'mean_test_score')
+axes[0,1].barh(range(len(top20)), top20['mean_test_score'], color='steelblue')
+axes[0,1].set_xlabel('CV Accuracy')
+axes[0,1].set_title('Grid Search: Top 20 Param Combos')
+axes[0,1].set_yticks([])
+
+# Plot 3: Confusion Matrix (Grid RF)
+cm = confusion_matrix(y_test, grid_pred)
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=axes[0,2],
+            xticklabels=class_names, yticklabels=class_names)
+axes[0,2].set_title('Confusion Matrix (RF GridSearch)')
+axes[0,2].set_xlabel('Predicted')
+axes[0,2].set_ylabel('Actual')
+
+# Plot 4: ROC Curves
+fpr_rf,  tpr_rf,  _ = roc_curve(y_test, grid_prob)
+fpr_svm, tpr_svm, _ = roc_curve(y_test, rand_prob)
+axes[1,0].plot(fpr_rf,  tpr_rf,  label=f'RF Grid (AUC={grid_auc:.3f})', color='steelblue')
+axes[1,0].plot(fpr_svm, tpr_svm, label=f'SVM Rand (AUC={rand_auc:.3f})', color='tomato')
+axes[1,0].plot([0,1],[0,1],'k--')
+axes[1,0].set_xlabel('FPR')
+axes[1,0].set_ylabel('TPR')
+axes[1,0].set_title('ROC Curves')
+axes[1,0].legend()
+
+# Plot 5: Feature Importances (Tuned RF)
+fi = pd.DataFrame({'Feature': X.columns, 'Importance': grid_rf.best_estimator_.feature_importances_})
+fi = fi.sort_values('Importance', ascending=True)
+fi.plot(kind='barh', x='Feature', y='Importance', ax=axes[1,1],
+        color='steelblue', legend=False)
+axes[1,1].set_title('Feature Importances (Tuned RF)')
+
+# Plot 6: Grid search heatmap (n_estimators vs max_depth - mean score)
+try:
+    pivot_data = cv_results.copy()
+    pivot_data['max_depth'] = pivot_data['param_max_depth'].astype(str)
+    pivot_data['n_estimators'] = pivot_data['param_n_estimators'].astype(str)
+    pivot = pivot_data.groupby(['n_estimators','max_depth'])['mean_test_score'].mean().unstack()
+    sns.heatmap(pivot, annot=True, fmt='.3f', cmap='YlGnBu', ax=axes[1,2])
+    axes[1,2].set_title('Grid Search Heatmap\n(n_estimators vs max_depth)')
+except:
+    axes[1,2].text(0.5, 0.5, 'Heatmap unavailable\nfor this param grid',
+                   ha='center', va='center', transform=axes[1,2].transAxes)
+    axes[1,2].set_title('Grid Search Heatmap')
+
+plt.tight_layout()
+plt.savefig('exp9_hyperparameter_tuning.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 9 complete. Plot saved as exp9_hyperparameter_tuning.png")

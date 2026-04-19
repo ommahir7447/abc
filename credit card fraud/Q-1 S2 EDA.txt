@@ -1,0 +1,111 @@
+# SET 2 - Question 1
+# Dataset: Credit Card Fraud Detection (NEW)
+# Task: Data Exploration & Profiling
+# Hint: Identify features, data types, missing values
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# ── Load dataset (sample 10,000 for speed; full = 294K rows) ──────────────────
+df_full = pd.read_csv('creditcard_fraud_detection.csv')
+df = df_full.sample(n=min(10000, len(df_full)), random_state=42).reset_index(drop=True)
+
+print("=" * 60)
+print("CREDIT CARD FRAUD DETECTION - DATA EXPLORATION & PROFILING")
+print("=" * 60)
+print(f"\nFull Dataset Shape : {df_full.shape}")
+print(f"Sampled for Demo   : {df.shape}  (10,000 random rows)")
+
+# ── 1. First look ──────────────────────────────────────────────────────────────
+print("\n1. First 5 Rows:")
+print(df.head())
+
+# ── 2. Data Types ─────────────────────────────────────────────────────────────
+print("\n2. Data Types:")
+print(df.dtypes)
+
+# ── 3. Missing Values ─────────────────────────────────────────────────────────
+print("\n3. Missing Values:")
+missing = df.isnull().sum()
+missing_pct = (missing / len(df)) * 100
+mv = pd.DataFrame({'Missing Count': missing, 'Missing %': missing_pct})
+if missing.sum() > 0:
+    print(mv[mv['Missing Count'] > 0])
+else:
+    print("   No missing values found!")
+
+# ── 4. Statistical Summary ────────────────────────────────────────────────────
+print("\n4. Statistical Summary:")
+print(df.describe())
+
+# ── 5. Duplicate Rows ─────────────────────────────────────────────────────────
+print(f"\n5. Duplicate Rows: {df.duplicated().sum()}")
+
+# ── 6. Date Feature Extraction ────────────────────────────────────────────────
+print("\n6. Extracting Date Features from 'date' column ...")
+df['date'] = pd.to_datetime(df['date'])
+df['year']      = df['date'].dt.year
+df['month']     = df['date'].dt.month
+df['day']       = df['date'].dt.day
+df['hour']      = df['date'].dt.hour
+df['dayofweek'] = df['date'].dt.dayofweek
+print("   Extracted: year, month, day, hour, dayofweek")
+
+# ── 7. Feature Engineering: Fraud Label ───────────────────────────────────────
+# Fraud = transaction in top 10% by amount (90th percentile threshold)
+threshold = df_full['transaction_dollar_amount'].quantile(0.90)
+df['fraud'] = (df['transaction_dollar_amount'] >= threshold).astype(int)
+print(f"\n7. Engineered Fraud Label  (txn >= 90th percentile: ${threshold:.2f}):")
+print(df['fraud'].value_counts())
+print(f"   Fraud % : {df['fraud'].mean()*100:.2f}%")
+
+# ── 8. Categorical Unique Counts ──────────────────────────────────────────────
+print("\n8. Categorical Column Unique Values:")
+for col in ['city', 'state']:
+    print(f"   {col}: {df[col].nunique()} unique values")
+print("\n   Top 5 States by Transaction Count:")
+print(df['state'].value_counts().head())
+
+# ── 9. Correlations ───────────────────────────────────────────────────────────
+num_df = df[['credit_card_limit', 'transaction_dollar_amount', 'Long', 'Lat', 'fraud']]
+print("\n9. Correlation with Fraud:")
+print(num_df.corr()['fraud'].sort_values(ascending=False))
+
+# ── Visualizations ────────────────────────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(16, 10))
+fig.suptitle('Credit Card Fraud Detection - Data Profiling', fontsize=15)
+
+axes[0, 0].bar(['Non-Fraud (0)', 'Fraud (1)'],
+               df['fraud'].value_counts().sort_index().values,
+               color=['steelblue', 'tomato'])
+axes[0, 0].set_title('Fraud Label Distribution')
+axes[0, 0].set_ylabel('Count')
+
+axes[0, 1].hist(df['transaction_dollar_amount'], bins=40, color='orange', edgecolor='black')
+axes[0, 1].set_title('Transaction Amount Distribution')
+axes[0, 1].set_xlabel('Amount ($)')
+
+df.boxplot(column='transaction_dollar_amount', by='fraud', ax=axes[0, 2])
+axes[0, 2].set_title('Transaction Amount by Fraud Label')
+axes[0, 2].set_xlabel('Fraud (0=No, 1=Yes)')
+
+df['hour'].value_counts().sort_index().plot(kind='bar', ax=axes[1, 0], color='purple')
+axes[1, 0].set_title('Transactions by Hour of Day')
+axes[1, 0].set_xlabel('Hour')
+
+axes[1, 1].scatter(df['credit_card_limit'], df['transaction_dollar_amount'],
+                   c=df['fraud'], cmap='bwr', alpha=0.3, s=10)
+axes[1, 1].set_title('Credit Limit vs Transaction Amount')
+axes[1, 1].set_xlabel('Credit Limit ($)')
+axes[1, 1].set_ylabel('Transaction Amount ($)')
+
+sns.heatmap(num_df.corr(), annot=True, fmt='.2f', cmap='coolwarm',
+            ax=axes[1, 2], linewidths=0.5)
+axes[1, 2].set_title('Correlation Heatmap')
+
+plt.tight_layout()
+plt.savefig('Q1_CreditCard_EDA.png', dpi=100)
+plt.show()
+print("\nPlot saved as Q1_CreditCard_EDA.png")

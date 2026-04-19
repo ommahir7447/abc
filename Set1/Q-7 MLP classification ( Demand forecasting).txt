@@ -1,0 +1,213 @@
+# EXP 7 - CO4 | Dataset: Demand Forecasting Dataset
+# Task: MLP Classification (Neural Network)
+# Kaggle dataset: "Store Item Demand Forecasting" (train.csv)
+# FAST VERSION: Uses 3000 sample rows, small MLP, quick training
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.neural_network import MLPClassifier
+from sklearn.metrics import (accuracy_score, confusion_matrix, classification_report)
+import warnings
+warnings.filterwarnings('ignore')
+
+SAMPLE_SIZE = 3000   # change this if you want more/less data
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('Demand_Forecasting.csv', nrows=SAMPLE_SIZE)
+    print(f"Loaded: Demand_Forecasting.csv  ({len(df)} rows)")
+
+    if 'sales' in df.columns:
+        if 'date' in df.columns:
+            df['date']  = pd.to_datetime(df['date'])
+            df['month'] = df['date'].dt.month
+            df['dow']   = df['date'].dt.dayofweek
+            df['week']  = df['date'].dt.isocalendar().week.astype(int)
+            df.drop(columns=['date'], inplace=True)
+
+        df['demand_class'] = pd.qcut(df['sales'], q=3, labels=[0, 1, 2])
+        target_col = 'demand_class'
+        df.drop(columns=['sales'], inplace=True)
+
+    else:
+        num_cols   = df.select_dtypes(include=np.number).columns.tolist()
+        demand_col = num_cols[-1]
+        df['demand_class'] = pd.qcut(df[demand_col], q=3,
+                                      labels=[0, 1, 2], duplicates='drop')
+        target_col = 'demand_class'
+        df.drop(columns=[demand_col], inplace=True)
+
+except FileNotFoundError:
+    try:
+        df = pd.read_csv('demand_forecasting.csv', nrows=SAMPLE_SIZE)
+        print(f"Loaded: demand_forecasting.csv  ({len(df)} rows)")
+        num_cols   = df.select_dtypes(include=np.number).columns.tolist()
+        demand_col = num_cols[-1]
+        df['demand_class'] = pd.qcut(df[demand_col], q=3,
+                                      labels=[0, 1, 2], duplicates='drop')
+        target_col = 'demand_class'
+        df.drop(columns=[demand_col], inplace=True)
+    except FileNotFoundError:
+        print("Place train.csv (demand dataset) in the same folder.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 7: MLP CLASSIFICATION (FAST VERSION)")
+print("="*55)
+
+print(f"\n[1] Shape : {df.shape}")
+print(f"[2] Columns: {list(df.columns)}")
+print(f"\n[3] Target Distribution:")
+print(df[target_col].value_counts().sort_index()
+       .rename({0:'Low', 1:'Medium', 2:'High'}))
+
+# ─────────────────────────────────────────
+# STEP 2: PREPROCESSING
+# ─────────────────────────────────────────
+df.dropna(subset=[target_col], inplace=True)
+
+for col in df.select_dtypes(include=np.number).columns:
+    df[col].fillna(df[col].median(), inplace=True)
+
+le = LabelEncoder()
+for col in df.select_dtypes(include='object').columns:
+    if col != target_col:
+        df[col] = le.fit_transform(df[col])
+
+print(f"\n[4] Missing values after handling: {df.isnull().sum().sum()}")
+
+y = df[target_col].astype(int)
+X = df.drop(columns=[target_col])
+
+print(f"[5] Features : {list(X.columns)}")
+print(f"    Classes  : Low=0, Medium=1, High=2")
+class_names = ['Low', 'Medium', 'High']
+
+# ─────────────────────────────────────────
+# STEP 3: SCALE & SPLIT
+# ─────────────────────────────────────────
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y)
+
+scaler     = StandardScaler()
+X_train_sc = scaler.fit_transform(X_train)
+X_test_sc  = scaler.transform(X_test)
+
+print(f"\n[6] Train: {X_train.shape}  |  Test: {X_test.shape}")
+
+# ─────────────────────────────────────────
+# STEP 4: TRAIN 3 MLP ARCHITECTURES (small & fast)
+# ─────────────────────────────────────────
+architectures = {
+    'Small (32)':         (32,),
+    'Medium (64, 32)':    (64, 32),
+    'Large (64, 64, 32)': (64, 64, 32),
+}
+
+print("\n[7] Training MLP models (fast settings)...")
+results = {}
+for name, hidden in architectures.items():
+    mlp = MLPClassifier(
+        hidden_layer_sizes  = hidden,
+        activation          = 'relu',
+        solver              = 'adam',
+        max_iter            = 100,         # low for speed
+        early_stopping      = True,
+        validation_fraction = 0.1,
+        n_iter_no_change    = 10,
+        batch_size          = 64,          # mini-batch keeps it fast
+        random_state        = 42,
+        verbose             = False
+    )
+    mlp.fit(X_train_sc, y_train)
+    pred  = mlp.predict(X_test_sc)
+    acc   = accuracy_score(y_test, pred)
+    iters = mlp.n_iter_
+    results[name] = {'model': mlp, 'pred': pred, 'acc': acc, 'iters': iters}
+    print(f"    {name:26s} -> Accuracy: {acc:.4f}  (stopped at iter {iters})")
+
+best_name  = max(results, key=lambda k: results[k]['acc'])
+best_model = results[best_name]['model']
+best_pred  = results[best_name]['pred']
+
+print(f"\n[8] Best: {best_name}  ->  Accuracy: {results[best_name]['acc']:.4f}")
+print("\n    Classification Report:")
+print(classification_report(y_test, best_pred, target_names=class_names))
+
+# ─────────────────────────────────────────
+# STEP 5: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig, axes = plt.subplots(2, 3, figsize=(15, 9))
+fig.suptitle('EXP 7: Demand Forecasting - MLP Classification (Fast)',
+             fontsize=13, fontweight='bold')
+
+# Plot 1: Accuracy Comparison
+names = list(results.keys())
+accs  = [results[n]['acc'] for n in names]
+bars  = axes[0,0].bar(range(len(names)), accs,
+                       color=['steelblue','tomato','forestgreen'])
+axes[0,0].set_xticks(range(len(names)))
+axes[0,0].set_xticklabels(['Small','Medium','Large'], fontsize=9)
+axes[0,0].set_ylim(0, 1.1)
+axes[0,0].set_title('MLP Architecture Accuracy')
+axes[0,0].set_ylabel('Accuracy')
+for bar, acc in zip(bars, accs):
+    axes[0,0].text(bar.get_x() + bar.get_width()/2,
+                   acc + 0.01, f'{acc:.4f}', ha='center', fontsize=9)
+
+# Plot 2: Confusion Matrix
+cm = confusion_matrix(y_test, best_pred)
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=axes[0,1],
+            xticklabels=class_names, yticklabels=class_names)
+axes[0,1].set_title(f'Confusion Matrix ({best_name.split("(")[0].strip()})')
+axes[0,1].set_xlabel('Predicted')
+axes[0,1].set_ylabel('Actual')
+
+# Plot 3: Training Loss Curve
+if hasattr(best_model, 'loss_curve_'):
+    axes[0,2].plot(best_model.loss_curve_, color='steelblue', lw=2, label='Train Loss')
+    if best_model.validation_scores_ is not None:
+        axes[0,2].plot(best_model.validation_scores_, color='tomato',
+                       lw=2, linestyle='--', label='Val Score')
+    axes[0,2].set_title('Training Loss Curve (Best Model)')
+    axes[0,2].set_xlabel('Epoch')
+    axes[0,2].set_ylabel('Loss / Score')
+    axes[0,2].legend()
+
+# Plot 4: Class Distribution
+counts = y.value_counts().sort_index()
+axes[1,0].bar(class_names, counts.values,
+              color=['steelblue','tomato','forestgreen'])
+axes[1,0].set_title('Demand Class Distribution')
+axes[1,0].set_xlabel('Class')
+axes[1,0].set_ylabel('Count')
+for i, v in enumerate(counts.values):
+    axes[1,0].text(i, v + 1, str(v), ha='center')
+
+# Plot 5: Normalized Confusion Matrix
+cm_norm = cm.astype(float) / cm.sum(axis=1)[:, np.newaxis]
+sns.heatmap(cm_norm, annot=True, fmt='.2f', cmap='Oranges', ax=axes[1,1],
+            xticklabels=class_names, yticklabels=class_names)
+axes[1,1].set_title('Normalized Confusion Matrix')
+axes[1,1].set_xlabel('Predicted')
+axes[1,1].set_ylabel('Actual')
+
+# Plot 6: Input layer weight importance
+weights = np.abs(best_model.coefs_[0]).sum(axis=1)
+fi_df   = pd.DataFrame({'Feature': X.columns, 'Weight': weights})
+fi_df   = fi_df.sort_values('Weight', ascending=True)
+fi_df.plot(kind='barh', x='Feature', y='Weight', ax=axes[1,2],
+           color='steelblue', legend=False)
+axes[1,2].set_title('Feature Importance (Input Layer Weights)')
+
+plt.tight_layout()
+plt.savefig('exp7_mlp.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 7 complete. Plot saved as exp7_mlp.png")
