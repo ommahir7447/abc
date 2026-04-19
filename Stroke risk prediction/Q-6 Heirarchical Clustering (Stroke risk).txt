@@ -1,0 +1,191 @@
+# EXP 6 - CO3 | Dataset: Stroke Risk Dataset
+# Task: Hierarchical Clustering + Dendrogram
+# Kaggle dataset: "Stroke Prediction Dataset" (healthcare-dataset-stroke-data.csv)
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.cluster import AgglomerativeClustering
+from sklearn.decomposition import PCA
+from sklearn.metrics import silhouette_score
+from scipy.cluster.hierarchy import dendrogram, linkage, fcluster
+import warnings
+warnings.filterwarnings('ignore')
+
+# ─────────────────────────────────────────
+# STEP 1: LOAD DATASET
+# ─────────────────────────────────────────
+try:
+    df = pd.read_csv('Stroke_Risk.csv')
+    print("Loaded: Stroke_Risk.csv")
+except:
+    try:
+        df = pd.read_csv('stroke_data.csv')
+        print("Loaded: stroke_data.csv")
+    except:
+        print("Place the Stroke dataset CSV in the same folder.")
+        exit()
+
+print("\n" + "="*55)
+print("   EXPERIMENT 6: HIERARCHICAL CLUSTERING")
+print("="*55)
+
+print("\n[1] Shape:", df.shape)
+print("\n[2] Head:")
+print(df.head())
+print("\n[3] Missing Values:")
+print(df.isnull().sum()[df.isnull().sum() > 0])
+
+# ─────────────────────────────────────────
+# STEP 2: PREPROCESSING
+# ─────────────────────────────────────────
+# Drop ID if exists
+if 'id' in df.columns:
+    df.drop(columns=['id'], inplace=True)
+
+# Handle missing
+for col in df.select_dtypes(include=np.number).columns:
+    df[col].fillna(df[col].median(), inplace=True)
+for col in df.select_dtypes(include='object').columns:
+    df[col].fillna(df[col].mode()[0], inplace=True)
+
+print("\n[4] Missing after handling:", df.isnull().sum().sum())
+
+# Encode categoricals
+le = LabelEncoder()
+for col in df.select_dtypes(include='object').columns:
+    df[col] = le.fit_transform(df[col])
+
+print(f"[5] Shape after encoding: {df.shape}")
+
+# Scale
+scaler = StandardScaler()
+X_scaled = scaler.fit_transform(df)
+
+# ─────────────────────────────────────────
+# STEP 3: COMPUTE LINKAGE MATRIX
+# ─────────────────────────────────────────
+# Use a sample for dendrogram (full dataset can be huge)
+sample_size = min(200, len(df))
+np.random.seed(42)
+sample_idx = np.random.choice(len(X_scaled), sample_size, replace=False)
+X_sample   = X_scaled[sample_idx]
+
+print(f"\n[6] Computing linkage matrix on {sample_size} samples...")
+
+# Linkage methods to compare
+methods = ['ward', 'complete', 'average', 'single']
+Z = {}
+for method in methods:
+    Z[method] = linkage(X_sample, method=method, metric='euclidean')
+    print(f"    {method.capitalize()} linkage computed.")
+
+# ─────────────────────────────────────────
+# STEP 4: SILHOUETTE COMPARISON (n_clusters)
+# ─────────────────────────────────────────
+print("\n[7] Silhouette Scores for different n_clusters (Ward):")
+sil_scores = []
+n_range    = range(2, 8)
+for n in n_range:
+    labels = fcluster(Z['ward'], t=n, criterion='maxclust')
+    score  = silhouette_score(X_sample, labels)
+    sil_scores.append(score)
+    print(f"    n_clusters={n} | Silhouette={score:.4f}")
+
+best_n = list(n_range)[np.argmax(sil_scores)]
+print(f"\n    Best n_clusters = {best_n}")
+
+# ─────────────────────────────────────────
+# STEP 5: FINAL AGGLOMERATIVE CLUSTERING
+# ─────────────────────────────────────────
+print(f"\n[8] Training AgglomerativeClustering (n_clusters={best_n}, linkage=ward)...")
+agg = AgglomerativeClustering(n_clusters=best_n, linkage='ward')
+df['Cluster'] = agg.fit_predict(X_scaled)
+
+print("\n[9] Cluster Distribution:")
+print(df['Cluster'].value_counts().sort_index())
+
+print("\n[10] Cluster Profiles (mean per cluster):")
+print(df.groupby('Cluster').mean().round(3))
+
+# ─────────────────────────────────────────
+# STEP 6: PCA FOR VISUALIZATION
+# ─────────────────────────────────────────
+pca = PCA(n_components=2, random_state=42)
+X_pca = pca.fit_transform(X_scaled)
+df['PCA1'] = X_pca[:, 0]
+df['PCA2'] = X_pca[:, 1]
+
+print(f"\n[11] PCA variance explained: {sum(pca.explained_variance_ratio_):.3f}")
+
+# ─────────────────────────────────────────
+# STEP 7: VISUALIZATIONS
+# ─────────────────────────────────────────
+fig = plt.figure(figsize=(18, 12))
+fig.suptitle('EXP 6: Stroke Risk - Hierarchical Clustering & Dendrogram',
+             fontsize=14, fontweight='bold')
+
+colors = ['steelblue','tomato','forestgreen','darkorange','purple','hotpink']
+
+# Plot 1: Full Dendrogram (Ward)
+ax1 = fig.add_subplot(2, 3, 1)
+dendrogram(Z['ward'], ax=ax1, truncate_mode='level', p=5, leaf_font_size=7,
+           color_threshold=0.7 * max(Z['ward'][:, 2]))
+ax1.set_title('Dendrogram (Ward Linkage)')
+ax1.set_xlabel('Samples')
+ax1.set_ylabel('Distance')
+
+# Plot 2: Dendrogram (Complete)
+ax2 = fig.add_subplot(2, 3, 2)
+dendrogram(Z['complete'], ax=ax2, truncate_mode='level', p=5, leaf_font_size=7,
+           color_threshold=0.7 * max(Z['complete'][:, 2]))
+ax2.set_title('Dendrogram (Complete Linkage)')
+ax2.set_xlabel('Samples')
+ax2.set_ylabel('Distance')
+
+# Plot 3: Silhouette Score vs n_clusters
+ax3 = fig.add_subplot(2, 3, 3)
+ax3.plot(list(n_range), sil_scores, marker='o', color='steelblue')
+ax3.axvline(best_n, color='red', linestyle='--', label=f'Best n={best_n}')
+ax3.set_xlabel('Number of Clusters')
+ax3.set_ylabel('Silhouette Score')
+ax3.set_title('Silhouette Score vs n_clusters')
+ax3.legend()
+
+# Plot 4: PCA Scatter
+ax4 = fig.add_subplot(2, 3, 4)
+for i in range(best_n):
+    mask = df['Cluster'] == i
+    ax4.scatter(df.loc[mask,'PCA1'], df.loc[mask,'PCA2'],
+                s=15, alpha=0.6, color=colors[i], label=f'Cluster {i}')
+ax4.set_title(f'Agglomerative Clusters (PCA 2D, k={best_n})')
+ax4.set_xlabel('PCA1')
+ax4.set_ylabel('PCA2')
+ax4.legend(fontsize=8)
+
+# Plot 5: Cluster Size Bar
+ax5 = fig.add_subplot(2, 3, 5)
+counts = df['Cluster'].value_counts().sort_index()
+ax5.bar([f'C{i}' for i in counts.index], counts.values,
+        color=colors[:len(counts)])
+ax5.set_title('Cluster Sizes')
+ax5.set_xlabel('Cluster')
+ax5.set_ylabel('Count')
+for i, v in enumerate(counts.values):
+    ax5.text(i, v + 1, str(v), ha='center')
+
+# Plot 6: Cluster Profile Heatmap
+ax6 = fig.add_subplot(2, 3, 6)
+profile = df.drop(columns=['PCA1','PCA2']).groupby('Cluster').mean()
+norm_profile = (profile - profile.min()) / (profile.max() - profile.min() + 1e-9)
+sns.heatmap(norm_profile.T, ax=ax6, cmap='YlOrRd', annot=True, fmt='.2f',
+            cbar=True, annot_kws={'size': 7})
+ax6.set_title('Cluster Feature Heatmap (Normalized)')
+
+plt.tight_layout()
+plt.savefig('exp6_hierarchical.png', dpi=100, bbox_inches='tight')
+plt.show()
+
+print("\n[DONE] Exp 6 complete. Plot saved as exp6_hierarchical.png")
